@@ -23,5 +23,9 @@
     "Important-desc": "Wichtig! 'Hijack-Maßnahmen' und 'Tokenbasierte Sicherheit' muss im Receiver deaktiviert werden",
     "Alexa": "Alexa, YAHKA-Erweiterung",
     "movielist-desc": "Laden der Filmliste (Achtung, kann zu einer erhöhten Auslastung des Receivers führen!)",
-    "timerlist-desc": "Laden der Timer-Liste (Achtung, kann zu einer erhöhten Auslastung des Empfängers führen!)"
+    "timerlist-desc": "Laden der Timer-Liste (Achtung, kann zu einer erhöhten Auslastung des Receivers führen!)",
+    "Main": "Allgemein",
+    "Settings": "Einstellungen",
+    "Movie list": "Filmliste",
+    "Timer list": "Timerliste"
 }

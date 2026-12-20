@@ -23,5 +23,9 @@
     "Important-desc": "重要的！必须禁用劫持操作和基于令牌的安全性",
     "Alexa": "Alexa、YAHKA 扩展",
     "movielist-desc": "电影列表加载（注意，可能会提高接收器的利用率！）",
-    "timerlist-desc": "计时器列表加载（注意，可能会导致接收器的利用率增加！）"
+    "timerlist-desc": "计时器列表加载（注意，可能会导致接收器的利用率增加！）",
+    "Main": "常规",
+    "Settings": "设置",
+    "Movie list": "电影列表",
+    "Timer list": "定时器列表"
 }

@@ -54,6 +54,9 @@ const MAIN_COMMANDS: Record<string, number> = {
     STANDBY: 5,
 };
 
+/** Prefix of a value that js-controller encrypted */
+const ENCRYPTED_PREFIX = '$/aes-192-cbc:';
+
 /** Service reference that the receiver reports when no service runs */
 const NO_SERVICE_REFERENCE = '-1:8087252:0:77132724:2:0:C:0:0:77040804:';
 
@@ -108,35 +111,11 @@ function readOnly(type: ioBroker.CommonType, role: string, name: string): ioBrok
     return { type, role, name, read: true, write: false };
 }
 
-/** States that are created on every start */
+/**
+ * States that are created on every start. The states of the channels Message, command and main_command are
+ * instanceObjects of io-package.json.
+ */
 const STATE_OBJECTS: Record<string, ioBroker.StateCommon> = {
-    'Message.Text': {
-        type: 'string',
-        role: 'text',
-        name: 'Send a info Message to the Receiver Screen',
-        desc: 'messagetext=Text of Message',
-        read: false,
-        write: true,
-    },
-    'Message.Type': {
-        type: 'number',
-        role: 'state',
-        name: 'Message Typ: 0= Yes/No, 1= Info, 2=Message, 3=Attention',
-        desc: 'messagetype=Number from 0 to 3, 0= Yes/No, 1= Info, 2=Message, 3=Attention',
-        states: { 0: 'Yes/No', 1: 'Info', 2: 'Message', 3: 'Attention' },
-        min: 0,
-        max: 3,
-        read: true,
-        write: true,
-    },
-    'Message.Timeout': {
-        type: 'number',
-        role: 'control',
-        name: 'Message Timeout',
-        desc: 'timeout=Can be empty or the Number of seconds the Message should disappear after',
-        read: true,
-        write: true,
-    },
     'enigma2-CONNECTION': readOnly('boolean', 'state', 'Connection to Receiver'),
     'enigma2.VOLUME': readOnly('number', 'level.volume', 'Volume 0-100%'),
     'enigma2.MESSAGE_ANSWER': readOnly('string', 'message', 'Message Answer'),
@@ -249,7 +228,7 @@ class Enigma2 extends utils.Adapter {
      * Creates the states and starts polling.
      */
     private async onReady(): Promise<void> {
-        if (await this.migrateConfig()) {
+        if ((await this.migratePassword()) || (await this.migrateConfig())) {
             // js-controller restarts the instance with the new configuration
             return;
         }
@@ -284,6 +263,37 @@ class Enigma2 extends utils.Adapter {
                 void this.query('GETMOVIELIST', PATH.GETLOCATIONS);
             }
         }, MOVIE_LIST_INTERVAL);
+    }
+
+    /**
+     * Up to version 2.3 the password was stored as plain text. With `Password` in encryptedNative, js-controller
+     * decrypts that plain text into garbage when the adapter starts, and it does not encrypt values that were
+     * stored before. When the stored value is not encrypted, use it and store it encrypted.
+     *
+     * @returns true when the password is stored encrypted now and the instance restarts
+     */
+    private async migratePassword(): Promise<boolean> {
+        try {
+            const instance = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
+            const stored: unknown = instance?.native?.Password;
+            if (typeof stored !== 'string' || !stored || stored.startsWith(ENCRYPTED_PREFIX)) {
+                return false;
+            }
+            const systemConfig = await this.getForeignObjectAsync('system.config');
+            const secret: unknown = systemConfig?.native?.secret;
+            if (typeof secret !== 'string' || !/^[0-9a-f]{48}$/.test(secret)) {
+                // with an old secret, encrypted values have no prefix and look like plain text
+                return false;
+            }
+            this.config.Password = stored;
+            this.log.info('The password is stored encrypted from now on');
+            // encrypts all attributes of encryptedNative; js-controller restarts the instance afterwards
+            await this.updateConfig({ Password: stored });
+            return true;
+        } catch (e) {
+            this.log.warn(`Cannot check whether the password is stored encrypted: ${String(e)}`);
+            return false;
+        }
     }
 
     /**

@@ -23,5 +23,9 @@
     "Important-desc": "Importante! L'azione di hijack e la sicurezza basata su token devono essere disabilitate",
     "Alexa": "Alexa, estensione YAHKA",
     "movielist-desc": "Caricamento elenco film (Attenzione, può portare a un maggiore utilizzo del ricevitore!)",
-    "timerlist-desc": "Caricamento elenco timer (Attenzione, può portare a un maggiore utilizzo del ricevitore!)"
+    "timerlist-desc": "Caricamento elenco timer (Attenzione, può portare a un maggiore utilizzo del ricevitore!)",
+    "Main": "Generale",
+    "Settings": "Impostazioni",
+    "Movie list": "Elenco dei film",
+    "Timer list": "Elenco dei timer"
 }

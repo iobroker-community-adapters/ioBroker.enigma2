@@ -41,7 +41,6 @@ describe('start', () => {
         assert.equal(adapter.objects['enigma2.PROGRAMM'].common.role, 'state');
         assert.equal(adapter.objects['enigma2.VOLUME'].common.role, 'level.volume');
         assert.equal(adapter.objects['enigma2.BOX_IP'].common.role, 'info.ip');
-        assert.equal(adapter.objects['Message.Type'].common.max, 3);
         assert.ok(adapter.objects['enigma2.CHANNEL_PICON'], 'OpenWebif has picons');
         assert.equal(adapter.objects['enigma2.TIMER_LIST'], undefined);
         assert.equal(adapter.objects['enigma2.MOVIE_LIST'], undefined);
@@ -453,5 +452,76 @@ describe('fixes', () => {
         await settle(http);
         assert.deepEqual(paths(http), ['/web/timerlist']);
         assert.equal(JSON.parse(adapter.val('enigma2.TIMER_LIST'))[0].title, 'Tatort');
+    });
+});
+
+describe('password', () => {
+    const SECRET = 'a'.repeat(48);
+
+    /**
+     * Loads an adapter whose instance object stores the given password.
+     *
+     * @param {string} stored value in native.Password of the instance object
+     * @param {string} [secret] secret of system.config
+     */
+    function withStoredPassword(stored, secret = SECRET) {
+        const loaded = loadAdapter({ config: { Password: 'garbage of decrypting plain text' } });
+        const adapter = loaded.createAdapter();
+        adapter.foreignObjects['system.adapter.enigma2.0'] = { native: { Password: stored } };
+        adapter.foreignObjects['system.config'] = { native: { secret } };
+        return { adapter, http: loaded.http };
+    }
+
+    it('stores a plain-text password of version 2.3 encrypted and waits for the restart', async () => {
+        const { adapter, http } = withStoredPassword('dreambox');
+        await adapter.trigger('ready');
+        sinon.assert.calledOnceWithExactly(adapter.updateConfig, { Password: 'dreambox' });
+        assert.equal(adapter.config.Password, 'dreambox');
+        assert.equal(
+            adapter.foreignObjects['system.adapter.enigma2.0'].native.Password,
+            '$/aes-192-cbc:dreambox',
+        );
+        assert.equal(adapter.intervals.length, 0);
+        assert.equal(http.calls.length, 0);
+    });
+
+    it('leaves an encrypted password alone', async () => {
+        const { adapter } = withStoredPassword('$/aes-192-cbc:0123456789abcdef');
+        await adapter.trigger('ready');
+        sinon.assert.notCalled(adapter.updateConfig);
+        assert.equal(adapter.intervals.length, 3);
+    });
+
+    it('leaves the password alone when the system secret has the old format', async () => {
+        const { adapter } = withStoredPassword('dreambox', 'short');
+        await adapter.trigger('ready');
+        sinon.assert.notCalled(adapter.updateConfig);
+        assert.equal(adapter.intervals.length, 3);
+    });
+
+    it('leaves an empty password alone', async () => {
+        const { adapter } = withStoredPassword('');
+        await adapter.trigger('ready');
+        sinon.assert.notCalled(adapter.updateConfig);
+    });
+});
+
+describe('io-package.json', () => {
+    const ioPackage = /** @type {any} */ (require('../../io-package.json'));
+
+    it('stores the password encrypted and protects it', () => {
+        assert.deepEqual(ioPackage.encryptedNative, ['Password']);
+        assert.deepEqual(ioPackage.protectedNative, ['Password']);
+        // a new instance takes the default unencrypted
+        assert.equal(ioPackage.native.Password, '');
+    });
+
+    it('defines the message states with writable roles', () => {
+        const common = id => ioPackage.instanceObjects.find(obj => obj._id === id).common;
+        assert.equal(common('Message.Text').role, 'text');
+        assert.equal(common('Message.Type').role, 'level');
+        assert.deepEqual(Object.keys(common('Message.Type').states), ['0', '1', '2', '3']);
+        assert.equal(common('Message.Timeout').role, 'level.timer');
+        assert.equal(common('Message.Timeout').unit, 's');
     });
 });

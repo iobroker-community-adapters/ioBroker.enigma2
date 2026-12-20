@@ -23,5 +23,9 @@
     "Important-desc": "Important! L'action de piratage et la sécurité basée sur les jetons doivent être désactivées",
     "Alexa": "Alexa,extension YAHKA",
     "movielist-desc": "Chargement de la liste de films (Attention, peut entraîner une utilisation accrue du récepteur !)",
-    "timerlist-desc": "Chargement de la liste des minuteries (Attention, peut entraîner une utilisation accrue du récepteur !)"
+    "timerlist-desc": "Chargement de la liste des minuteries (Attention, peut entraîner une utilisation accrue du récepteur !)",
+    "Main": "Général",
+    "Settings": "Paramètres",
+    "Movie list": "Liste des films",
+    "Timer list": "Liste des programmations"
 }

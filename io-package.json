@@ -164,11 +164,17 @@
     "nondeletable": false,
     "blockly": true
   },
+  "protectedNative": [
+    "Password"
+  ],
+  "encryptedNative": [
+    "Password"
+  ],
   "native": {
     "IPAddress": "192.168.0.1",
     "Port": "80",
     "Username": "root",
-    "Password": "dreambox",
+    "Password": "",
     "timerliste": "false",
     "timercheck": 5000,
     "Alexa": "false",
@@ -223,9 +229,12 @@
       "_id": "Message.Timeout",
       "type": "state",
       "common": {
-        "role": "value",
+        "role": "level.timer",
         "name": "Message Timeout",
+        "desc": "Number of seconds after which the message disappears",
         "type": "number",
+        "unit": "s",
+        "min": 0,
         "read": true,
         "write": true
       },
@@ -235,9 +244,18 @@
       "_id": "Message.Type",
       "type": "state",
       "common": {
-        "role": "value",
+        "role": "level",
         "name": "Message Type",
+        "desc": "0 = Yes/No, 1 = Info, 2 = Message, 3 = Attention",
         "type": "number",
+        "min": 0,
+        "max": 3,
+        "states": {
+          "0": "Yes/No",
+          "1": "Info",
+          "2": "Message",
+          "3": "Attention"
+        },
         "read": true,
         "write": true
       },
@@ -247,8 +265,9 @@
       "_id": "Message.Text",
       "type": "state",
       "common": {
-        "role": "value",
+        "role": "text",
         "name": "Message Text",
+        "desc": "Text that is shown on the screen of the receiver with the type and timeout above",
         "type": "string",
         "read": true,
         "write": true
