@@ -23,5 +23,9 @@
     "Important-desc": "Ważny! Akcja przechwytywania i zabezpieczenia oparte na tokenach muszą być wyłączone",
     "Alexa": "Alexa, rozszerzenie YAHKA",
     "movielist-desc": "Ładowanie listy filmów (Uwaga, może prowadzić do zwiększonego wykorzystania amplitunera!)",
-    "timerlist-desc": "Ładowanie listy timerów (Uwaga, może prowadzić do zwiększonego wykorzystania odbiornika!)"
+    "timerlist-desc": "Ładowanie listy timerów (Uwaga, może prowadzić do zwiększonego wykorzystania odbiornika!)",
+    "Main": "Ogólne",
+    "Settings": "Ustawienia",
+    "Movie list": "Lista filmów",
+    "Timer list": "Lista timerów"
 }

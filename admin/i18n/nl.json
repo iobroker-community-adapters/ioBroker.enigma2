@@ -23,5 +23,9 @@
     "Important-desc": "Belangrijk! Kapingactie en op tokens gebaseerde beveiliging moeten worden uitgeschakeld",
     "Alexa": "Alexa,YAHKA-extensie",
     "movielist-desc": "Laden van filmlijst (Let op, kan leiden tot een hogere bezettingsgraad van de ontvanger!)",
-    "timerlist-desc": "Timer Lijst laden (Let op, kan leiden tot een verhoogde bezetting van de ontvanger!)"
+    "timerlist-desc": "Timer Lijst laden (Let op, kan leiden tot een verhoogde bezetting van de ontvanger!)",
+    "Main": "Algemeen",
+    "Settings": "Instellingen",
+    "Movie list": "Filmlijst",
+    "Timer list": "Timerlijst"
 }

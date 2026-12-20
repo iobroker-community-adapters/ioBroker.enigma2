@@ -23,5 +23,9 @@
     "Important-desc": "Importante! A ação de sequestro e a segurança baseada em token devem ser desativadas",
     "Alexa": "Alexa, extensão YAHKA",
     "movielist-desc": "Carregamento da lista de filmes (Atenção, pode levar ao aumento da utilização do receptor!)",
-    "timerlist-desc": "Carga da Lista de Temporizador (Atenção, pode levar ao aumento da utilização do receptor!)"
+    "timerlist-desc": "Carga da Lista de Temporizador (Atenção, pode levar ao aumento da utilização do receptor!)",
+    "Main": "Principal",
+    "Settings": "Configurações",
+    "Movie list": "Lista de filmes",
+    "Timer list": "Lista de temporizadores"
 }

@@ -13,3 +13,7 @@ admin/i18n/*/flat.txt
 
 #ignore .commitinfo created by ioBroker release script
 .commitinfo
+
+# Build output, created by "npm run build"
+build/
+*.tsbuildinfo
