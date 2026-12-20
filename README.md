@@ -47,6 +47,8 @@
 
 ----
 ### Command
+The buttons send their key when they are set to `true`; setting them back to `false` sends nothing.
+
 - command.CHANNEL_DOWN
 - command.CHANNEL_UP
 - command.DOWN
@@ -57,8 +59,7 @@
 - command.MENU
 - command.MUTE_TOGGLE
 - command.OK
-- command.PAUSE
-- command.PLAY
+- command.PLAY_PAUSE
 - command.RADIO
 - command.REC
 - command.REMOTE-CONTROL
@@ -70,7 +71,7 @@
 - command.UP
 - command.VOLUME_DOWN
 - command.VOLUME_UP
-- command.ZAP = send an invalid servicereference
+- command.ZAP = zap to a service reference, e.g. the value of enigma2.CHANNEL_SERVICEREFERENCE or the path of a recording
 
 ----
 ### Main Command
@@ -105,6 +106,8 @@
 
 [> Blockly Import <](admin/Blockly_Import.md)
 
+If `timeout` or `msgType` is missing, the values of `Message.Timeout` and `Message.Type` are used.
+
 #### in JavaScript
 
 ```js
@@ -121,6 +124,16 @@ sendTo('enigma2.0', 'send', {
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+- (GermanBluefox) Fixed: `command.ZAP` with the path of a recording no longer crashes the adapter; an empty value is ignored (#447)
+- (GermanBluefox) Fixed: buttons send their key only when set to `true`, so a client that resets them to `false` no longer presses them twice (#447)
+- (GermanBluefox) Fixed: `Alexa_Command.Mute` only toggles mute when the sound has to change (#447)
+- (GermanBluefox) Fixed: the movie list of OpenWebif (`enigma2.MOVIE_LIST`) is filled again
+- (GermanBluefox) Fixed: stopping the adapter no longer waits for the stop timeout of js-controller
+- (GermanBluefox) Fixed: a request that the receiver does not answer is given up after 30 s, polling does not pile up
+- (GermanBluefox) Fixed: a message of the Blockly block without timeout or type no longer crashes the adapter
+- (GermanBluefox) The password is stored encrypted and no longer written into the debug log; a stored password is converted at the first start
+- (GermanBluefox) `Message.Type` shows its values, `Message.Timeout` has the unit s
+- (GermanBluefox) Adapter rewritten in TypeScript; it can no longer be installed from GitHub, only from npm
 - (copilot) Adapter requires node.js >= 22.19.0 now
 - (copilot) Adapter requires node.js >= 22 now
 
