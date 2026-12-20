@@ -76,6 +76,16 @@ const UPDATE_QUERIES: Query[] = [...STATUS_QUERIES, ['GETMOVIELIST', PATH.GETLOC
 /** Queried when the receiver answers again */
 const CONNECT_QUERIES: Query[] = [...UPDATE_QUERIES, ['DEVICEINFO', PATH.DEVICEINFO]];
 
+/** Polling interval in ms when the setting is invalid */
+const DEFAULT_POLLING_INTERVAL = 5000;
+/** Shortest polling interval in ms */
+const MIN_POLLING_INTERVAL = 1000;
+/** A request without an answer within this time in ms is given up */
+const REQUEST_TIMEOUT = 30_000;
+/** Message type "Info" */
+const DEFAULT_MESSAGE_TYPE = 1;
+/** Message timeout in s */
+const DEFAULT_MESSAGE_TIMEOUT = 15;
 /** Interval of the query of the hard disks in ms */
 const DEVICE_INFO_INTERVAL = 30_000;
 /** Interval of the query of the movie list in ms */
@@ -218,6 +228,8 @@ function messageValue(value: unknown): string {
 class Enigma2 extends utils.Adapter {
     /** Whether the receiver answered the last request; null before the first answer */
     private isConnected: boolean | null = null;
+    /** Whether a query of the polling interval runs */
+    private polling = false;
     private eventInterval: ioBroker.Interval | undefined;
     private deviceInfoInterval: ioBroker.Interval | undefined;
     private movieListInterval: ioBroker.Interval | undefined;
@@ -245,20 +257,23 @@ class Enigma2 extends utils.Adapter {
         this.log.debug(`config IPAddress: ${this.config.IPAddress}`);
         this.log.debug(`config Port: ${this.config.Port}`);
         this.log.debug(`config Username: ${this.config.Username}`);
-        this.log.debug(`config Password: ${this.config.Password}`);
 
         await this.createStates();
-        await this.setStateAsync('Message.Type', 1, true);
-        await this.setStateAsync('Message.Timeout', 15, true);
+        await this.setStateAsync('Message.Type', DEFAULT_MESSAGE_TYPE, true);
+        await this.setStateAsync('Message.Timeout', DEFAULT_MESSAGE_TIMEOUT, true);
         await this.setStateAsync('enigma2-CONNECTION', false, true);
 
         await this.subscribeStatesAsync('*');
 
-        this.log.info(`starting Polling every ${this.config.PollingInterval} ms`);
-        this.eventInterval = this.setInterval(
-            () => void this.queryAll(STATUS_QUERIES),
-            Number(this.config.PollingInterval),
-        );
+        let pollingInterval = Number(this.config.PollingInterval);
+        if (!Number.isFinite(pollingInterval) || pollingInterval < MIN_POLLING_INTERVAL) {
+            this.log.warn(
+                `Invalid polling interval "${this.config.PollingInterval}", using ${DEFAULT_POLLING_INTERVAL} ms`,
+            );
+            pollingInterval = DEFAULT_POLLING_INTERVAL;
+        }
+        this.log.info(`starting Polling every ${pollingInterval} ms`);
+        this.eventInterval = this.setInterval(() => void this.poll(), pollingInterval);
         this.deviceInfoInterval = this.setInterval(() => {
             if (this.isConnected) {
                 void this.query('DEVICEINFO_HDD', PATH.DEVICEINFO);
@@ -357,7 +372,24 @@ class Enigma2 extends utils.Adapter {
             this.clearInterval(this.movieListInterval);
             this.movieListInterval = undefined;
         } catch {
-            callback();
+            // ignore errors while stopping
+        }
+        callback();
+    }
+
+    /**
+     * Queries the status, unless the previous query still runs.
+     */
+    private async poll(): Promise<void> {
+        if (this.polling) {
+            this.log.debug('previous query still running, skipping this one');
+            return;
+        }
+        this.polling = true;
+        try {
+            await this.queryAll(STATUS_QUERIES);
+        } finally {
+            this.polling = false;
         }
     }
 
@@ -368,23 +400,33 @@ class Enigma2 extends utils.Adapter {
      * @param obj the message
      */
     private async onMessage(obj: ioBroker.Message): Promise<void> {
-        if (obj !== null && obj !== undefined) {
-            const message = obj.message as Record<string, unknown>;
-            this.log.debug(`enigma2 message: ${JSON.stringify(message)}`);
+        if (!obj?.message || typeof obj.message !== 'object') {
+            this.log.warn(`Ignoring message without text: ${JSON.stringify(obj?.message)}`);
+            return;
+        }
+        const message = obj.message as Record<string, unknown>;
+        this.log.debug(`enigma2 message: ${JSON.stringify(message)}`);
+        if (message.message === undefined || message.message === null) {
+            this.log.warn(`Ignoring message without text: ${JSON.stringify(message)}`);
+            return;
+        }
 
+        // a missing timeout or type keeps the value of the state
+        if (message.timeout !== undefined && message.timeout !== null) {
             const timeout = parseFloat(messageValue(message.timeout));
             this.log.debug(`enigma2 message Timeout: ${timeout}`);
             await this.setStateAsync('Message.Timeout', { val: timeout, ack: true });
-
+        }
+        if (message.msgType !== undefined && message.msgType !== null) {
             const msgType = parseFloat(messageValue(message.msgType));
             this.log.debug(`enigma2 command Message Type: ${msgType}`);
             await this.setStateAsync('Message.Type', { val: msgType, ack: true });
-
-            const text = messageValue(message.message);
-            this.log.debug(`enigma2 message Text: ${text}`);
-            // not acknowledged: onStateChange sends it to the receiver
-            await this.setStateAsync('Message.Text', { val: text, ack: false });
         }
+
+        const text = messageValue(message.message);
+        this.log.debug(`enigma2 message Text: ${text}`);
+        // not acknowledged: onStateChange sends it to the receiver
+        await this.setStateAsync('Message.Text', { val: text, ack: false });
     }
 
     /**
@@ -397,78 +439,97 @@ class Enigma2 extends utils.Adapter {
         if (!id || !state || state.ack) {
             return;
         }
-        const name = id.split('.').pop() ?? '';
         const localId = id.substring(this.namespace.length + 1);
+        const [channel, name] = localId.split('.');
+        // Buttons are pressed with true. Clients like vis reset them to false afterwards; that is no second press.
+        const pressed = !!state.val;
 
-        if (localId === 'Message.Type') {
+        if (channel === 'command' && Object.hasOwn(COMMANDS, name)) {
+            if (pressed) {
+                await this.getResponse('NONE', `${PATH.REMOTE_CONTROL}${COMMANDS[name]}&rcu=advanced`);
+            }
+            await this.setStateAsync(localId, { val: state.val, ack: true });
+        } else if (channel === 'main_command' && Object.hasOwn(MAIN_COMMANDS, name)) {
+            if (pressed) {
+                await this.getResponse('NONE', `${PATH.MAIN_COMMAND}${MAIN_COMMANDS[name]}`);
+            }
+            await this.setStateAsync(localId, { val: state.val, ack: true });
+        } else if (localId === 'Message.Type') {
             this.log.debug(`Info Message Type: ${state.val}`);
             await this.setStateAsync('Message.Type', { val: state.val, ack: true });
         } else if (localId === 'Message.Timeout') {
             this.log.debug(`Info Message Timeout: ${state.val}s`);
             await this.setStateAsync('Message.Timeout', { val: state.val, ack: true });
-        }
-
-        // The buttons are found by their name, whatever their channel. enigma2.STANDBY is therefore the main
-        // command STANDBY.
-        if (Object.hasOwn(COMMANDS, name)) {
-            await this.getResponse('NONE', `${PATH.REMOTE_CONTROL}${COMMANDS[name]}&rcu=advanced`);
-        } else if (Object.hasOwn(MAIN_COMMANDS, name)) {
-            await this.getResponse('NONE', `${PATH.MAIN_COMMAND}${MAIN_COMMANDS[name]}`);
         } else if (localId === 'Timer.Update') {
-            // the answer is not evaluated, as in version 2.3
-            await this.getResponse('TIMERLIST', PATH.TIMERLIST);
-            this.log.debug('Timer manuell aktualisiert');
+            if (pressed) {
+                await this.query('TIMERLIST', PATH.TIMERLIST);
+                this.log.debug('Timer manuell aktualisiert');
+            }
+            await this.setStateAsync(localId, { val: state.val, ack: true });
         } else if (localId === 'Alexa_Command.Standby') {
-            const current = await this.getStateAsync('Alexa_Command.Standby');
-            if (current?.val === true) {
+            // true: receiver on, false: standby
+            if (state.val === true) {
                 await this.getResponse('NONE', `${PATH.MAIN_COMMAND}${MAIN_COMMANDS.WAKEUP_FROM_STANDBY}`);
-            } else if (current?.val === false) {
+            } else if (state.val === false) {
                 await this.getResponse('NONE', `${PATH.MAIN_COMMAND}${MAIN_COMMANDS.STANDBY}`);
             }
-            await this.setStateAsync('Alexa_Command.Standby', { val: current?.val ?? null, ack: true });
+            await this.setStateAsync('Alexa_Command.Standby', { val: state.val, ack: true });
         } else if (localId === 'Alexa_Command.Mute') {
-            const current = await this.getStateAsync('Alexa_Command.Mute');
-            if (!current || current.val === true || current.val === false) {
+            // true: sound on, false: muted. The receiver only knows a toggle, so send it only when the sound
+            // has to change.
+            const muted = (await this.getStateAsync('enigma2.MUTED'))?.val === true;
+            if (typeof state.val === 'boolean' && state.val === muted) {
                 await this.getResponse('NONE', `${PATH.REMOTE_CONTROL}${COMMANDS.MUTE_TOGGLE}`);
-                await this.setStateAsync('Alexa_Command.Mute', { val: current?.val ?? null, ack: true });
             }
+            await this.setStateAsync('Alexa_Command.Mute', { val: state.val, ack: true });
+            await this.query('GETVOLUME', PATH.VOLUME);
         } else if (localId === 'enigma2.Update') {
-            await this.queryAll(UPDATE_QUERIES);
-            this.log.debug('E2 States manuell aktualisiert');
+            if (pressed) {
+                await this.queryAll(UPDATE_QUERIES);
+                this.log.debug('E2 States manuell aktualisiert');
+            }
             await this.setStateAsync('enigma2.Update', { val: state.val, ack: true });
         } else if (localId === 'command.SET_VOLUME') {
             await this.getResponse('NONE', `${PATH.VOLUME_SET}set${parseInt(String(state.val), 10)}`);
             await this.setStateAsync('command.SET_VOLUME', { val: state.val, ack: true });
             await this.query('GETVOLUME', PATH.VOLUME);
-        } else if (localId === 'command.VOLUME_UP') {
-            this.log.debug(' Vol UP');
-            await this.getResponse('NONE', `${PATH.VOLUME_SET}up`);
-            await this.setStateAsync('command.VOLUME_UP', { val: true, ack: true });
-            await this.query('GETVOLUME', PATH.VOLUME);
-        } else if (localId === 'command.VOLUME_DOWN') {
-            this.log.debug(' Vol Down');
-            await this.getResponse('NONE', `${PATH.VOLUME_SET}down`);
-            await this.setStateAsync('command.VOLUME_DOWN', { val: true, ack: true });
-            await this.query('GETVOLUME', PATH.VOLUME);
+        } else if (localId === 'command.VOLUME_UP' || localId === 'command.VOLUME_DOWN') {
+            if (pressed) {
+                this.log.debug(localId === 'command.VOLUME_UP' ? ' Vol UP' : ' Vol Down');
+                await this.getResponse('NONE', `${PATH.VOLUME_SET}${localId === 'command.VOLUME_UP' ? 'up' : 'down'}`);
+            }
+            await this.setStateAsync(localId, { val: state.val, ack: true });
+            if (pressed) {
+                await this.query('GETVOLUME', PATH.VOLUME);
+            }
         } else if (localId === 'command.REMOTE-CONTROL') {
             this.log.debug(`Its our Command: ${state.val}`);
-            await this.getResponse('NONE', `${PATH.REMOTE_CONTROL}${state.val}&rcu=advanced`);
+            await this.getResponse(
+                'NONE',
+                `${PATH.REMOTE_CONTROL}${encodeURIComponent(String(state.val))}&rcu=advanced`,
+            );
             await this.setStateAsync('command.REMOTE-CONTROL', { val: state.val, ack: true });
         } else if (localId === 'Message.Text') {
             this.log.debug(`Info message: ${state.val}`);
-            const text = String(state.val);
-            const type = (await this.getStateAsync('Message.Type'))?.val;
+            const text = String(state.val ?? '');
+            const type = (await this.getStateAsync('Message.Type'))?.val ?? DEFAULT_MESSAGE_TYPE;
             this.log.debug(`Info Message Type: ${type}`);
-            const timeout = (await this.getStateAsync('Message.Timeout'))?.val;
-            this.log.debug(`Info Message Type: ${timeout}`);
+            const timeout = (await this.getStateAsync('Message.Timeout'))?.val ?? DEFAULT_MESSAGE_TIMEOUT;
+            this.log.debug(`Info Message Timeout: ${timeout}`);
             await this.getResponse(
                 'NONE',
-                `${PATH.MESSAGE}${encodeURIComponent(text)}&type=${type}&timeout=${timeout}`,
+                `${PATH.MESSAGE}${encodeURIComponent(text)}&type=${encodeURIComponent(String(type))}&timeout=${encodeURIComponent(String(timeout))}`,
             );
             await this.setStateAsync('Message.Text', { val: text, ack: true });
         } else if (localId === 'command.ZAP') {
-            this.log.debug(`Info message: ${state.val}`);
-            await this.getResponse('NONE', `${PATH.ZAP}${state.val}`);
+            this.log.debug(`Zap to: ${state.val}`);
+            // a recording is played by its path, which may contain spaces and other characters
+            const serviceReference = String(state.val ?? '').trim();
+            if (serviceReference) {
+                await this.getResponse('NONE', `${PATH.ZAP}${encodeURIComponent(serviceReference)}`);
+            } else {
+                this.log.debug('Empty service reference, nothing to zap to');
+            }
             await this.setStateAsync('command.ZAP', { val: state.val, ack: true });
         }
     }
@@ -506,37 +567,56 @@ class Enigma2 extends utils.Adapter {
                 }
             }
 
-            const req = http.get(options, res => {
-                let pageData = '';
-                res.setEncoding('utf8');
-                if (res.statusCode === 200) {
-                    void this.setStatus(true);
-                }
+            options.timeout = REQUEST_TIMEOUT;
 
-                res.on('data', (chunk: string) => (pageData += chunk));
-                res.on('end', () => {
-                    if (path.includes('/api/')) {
-                        // using JSON API
-                        try {
-                            JSON.parse(pageData);
-                            resolve(command);
-                        } catch (err) {
-                            this.log.error(`[getResponse] error: ${(err as Error).message}`);
-                            this.log.error(`[getResponse] stack: ${(err as Error).stack}`);
-                            resolve(null);
-                        }
-                    } else {
-                        // using XML API
-                        new Parser().parseString(pageData, (_err: Error | null, result: Answer) => resolve(result));
+            let req: http.ClientRequest;
+            try {
+                req = http.get(options, res => {
+                    let pageData = '';
+                    res.setEncoding('utf8');
+                    if (res.statusCode === 200) {
+                        void this.setStatus(true);
                     }
+
+                    res.on('data', (chunk: string) => (pageData += chunk));
+                    // the answer broke off, e.g. by the timeout: without a listener the error would end the process
+                    res.on('error', e => {
+                        this.log.debug(`answer to '${path}' broke off: ${e.message}`);
+                        resolve(null);
+                    });
+                    res.on('end', () => {
+                        if (path.includes('/api/')) {
+                            // using JSON API
+                            try {
+                                resolve(JSON.parse(pageData));
+                            } catch (err) {
+                                this.log.error(`[getResponse] error: ${(err as Error).message}`);
+                                this.log.error(`[getResponse] stack: ${(err as Error).stack}`);
+                                resolve(null);
+                            }
+                        } else {
+                            // using XML API
+                            new Parser().parseString(pageData, (_err: Error | null, result: Answer) => resolve(result));
+                        }
+                    });
                 });
-            });
+            } catch (err) {
+                // e.g. ERR_UNESCAPED_CHARACTERS or an invalid port: thrown before the request is sent
+                this.log.warn(`Cannot send request '${path}' to the receiver: ${(err as Error).message}`);
+                resolve(null);
+                return;
+            }
+            let failed = false;
+            req.on('timeout', () => req.destroy(new Error(`no answer within ${REQUEST_TIMEOUT / 1000} s`)));
             req.on('error', async e => {
+                failed = true;
                 await this.setStatus(false);
                 this.log.debug(`received error: ${e.message} Box eventuell nicht erreichbar?`);
                 await this.setStateAsync('enigma2.isRecording', false, true);
                 resolve(null);
             });
+            // closed without an answer and without an error: do not let the caller wait forever
+            req.on('close', () => !failed && resolve(null));
         });
     }
 

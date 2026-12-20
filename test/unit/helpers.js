@@ -236,7 +236,13 @@ function createHttp(respond) {
     const calls = [];
     const state = { pending: 0 };
     const get = sinon.spy((options, onResponse) => {
-        // like node:http
+        // like node:http, both are thrown before the request is sent
+        const port = Number(options.port);
+        if (!Number.isInteger(port) || port < 0 || port > 65535) {
+            const error = new RangeError(`options.port should be >= 0 and < 65536. Received ${options.port}.`);
+            /** @type {any} */ (error).code = 'ERR_SOCKET_BAD_PORT';
+            throw error;
+        }
         if (/[^\u0021-\u00ff]/.test(options.path)) {
             const error = new TypeError('Request path contains unescaped characters');
             /** @type {any} */ (error).code = 'ERR_UNESCAPED_CHARACTERS';
@@ -275,7 +281,14 @@ function createHttp(respond) {
             if (answer.body) {
                 res.emit('data', answer.body);
             }
+            if (answer.abort) {
+                // the connection breaks off in the middle of the answer
+                res.emit('error', new Error('aborted'));
+                req.emit('close');
+                return;
+            }
             res.emit('end');
+            req.emit('close');
         });
         return req;
     });

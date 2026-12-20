@@ -273,3 +273,185 @@ describe('commands', () => {
         assert.deepEqual(adapter.states['Message.Text'], { val: 'Hallo', ack: false });
     });
 });
+
+describe('fixes', () => {
+    /** Starts an adapter that is connected to the receiver and forgets the requests so far */
+    async function connected(options = {}) {
+        const started = await startAdapter(options);
+        await poll(started.adapter, started.http);
+        started.http.calls.length = 0;
+        return started;
+    }
+
+    it('zaps to a recording whose path contains spaces (#447)', async () => {
+        const { adapter, http } = await connected();
+        const recording = '1:0:0:0:0:0:0:0:0:0:/media/hdd/movie/My Show/Season 01/2026 - Title.ts';
+        await adapter.write('command.ZAP', recording);
+        await settle(http);
+        assert.deepEqual(paths(http), [`/web/zap?sRef=${encodeURIComponent(recording)}`]);
+        assert.deepEqual(adapter.states['command.ZAP'], { val: recording, ack: true });
+    });
+
+    it('does not zap to an empty service reference (#447)', async () => {
+        const { adapter, http } = await connected();
+        await adapter.write('command.ZAP', '');
+        await settle(http);
+        assert.equal(http.calls.length, 0);
+        assert.deepEqual(adapter.states['command.ZAP'], { val: '', ack: true });
+    });
+
+    it('survives a request that node:http refuses before sending it (#447)', async () => {
+        const { adapter, http } = await startAdapter({ config: { Port: 'abc' } });
+        await poll(adapter, http);
+        await adapter.write('command.OK', true);
+        assert.equal(http.calls.length, 0);
+        sinon.assert.calledWithMatch(adapter.log.warn, /Cannot send request '\/web\/powerstate'/);
+        assert.deepEqual(adapter.states['command.OK'], { val: true, ack: true });
+    });
+
+    it('presses a button only once when a client resets it to false (#447)', async () => {
+        const { adapter, http } = await connected();
+        await adapter.write('command.PLAY_PAUSE', true);
+        await adapter.write('command.PLAY_PAUSE', false);
+        await adapter.write('main_command.STANDBY', false);
+        await adapter.write('command.VOLUME_UP', false);
+        await adapter.write('enigma2.Update', false);
+        await settle(http);
+        assert.deepEqual(paths(http), ['/web/remotecontrol?command=164&rcu=advanced']);
+        assert.deepEqual(adapter.states['command.PLAY_PAUSE'], { val: false, ack: true });
+        assert.deepEqual(adapter.states['main_command.STANDBY'], { val: false, ack: true });
+        assert.deepEqual(adapter.states['command.VOLUME_UP'], { val: false, ack: true });
+    });
+
+    it('raises the volume when VOLUME_UP is pressed', async () => {
+        const { adapter, http } = await connected();
+        await adapter.write('command.VOLUME_UP', true);
+        await settle(http);
+        assert.deepEqual(paths(http), ['/web/vol?set=up', '/web/vol']);
+    });
+
+    it('does not take the status enigma2.STANDBY for the button main_command.STANDBY', async () => {
+        const { adapter, http } = await connected();
+        await adapter.write('enigma2.STANDBY', true);
+        await settle(http);
+        assert.equal(http.calls.length, 0);
+    });
+
+    it('toggles mute for Alexa only when the sound has to change (#447)', async () => {
+        const { adapter, http } = await connected({ config: { Alexa: true } });
+        assert.equal(adapter.val('enigma2.MUTED'), false);
+
+        await adapter.write('Alexa_Command.Mute', true);
+        await settle(http);
+        assert.deepEqual(paths(http), ['/web/vol'], 'sound is on already');
+
+        http.calls.length = 0;
+        await adapter.write('Alexa_Command.Mute', false);
+        await settle(http);
+        assert.deepEqual(paths(http), ['/web/remotecontrol?command=113', '/web/vol']);
+    });
+
+    it('calls the unload callback and clears the intervals', async () => {
+        const { adapter } = await startAdapter();
+        const callback = sinon.stub();
+        await adapter.trigger('unload', callback);
+        sinon.assert.calledOnceWithExactly(callback);
+        assert.ok(adapter.intervals.every(interval => interval.cleared));
+    });
+
+    it('fills the movie list with the API of OpenWebif', async () => {
+        const { adapter, http } = await startAdapter({ config: { movieliste: true } });
+        await poll(adapter, http);
+        assert.ok(paths(http).includes('/api/movielist?dirname=/media/hdd/movie/'));
+        const list = JSON.parse(adapter.val('enigma2.MOVIE_LIST'));
+        assert.equal(list.length, 1);
+        assert.equal(list[0].eventname, 'Tatort');
+        assert.equal(list[0].service, '1:0:19:283D:3FB:1:C00000:0:0:0:');
+        assert.equal(list[0].serviceRefName, '1_0_19_283D_3FB_1_C00000_0_0_0');
+    });
+
+    it('does not write the password into the log', async () => {
+        const { adapter } = await startAdapter();
+        for (const level of ['debug', 'info', 'warn', 'error']) {
+            for (const call of adapter.log[level].getCalls()) {
+                assert.ok(!String(call.args[0]).includes('dreambox'), `password logged: ${call.args[0]}`);
+            }
+        }
+    });
+
+    it('gives up a request without answer and skips polling while a query runs', async () => {
+        const http = createHttp(() => null);
+        const { adapter } = await startAdapter({ http });
+        const running = adapter.intervals[0].callback();
+        await settle(http);
+        assert.equal(http.calls.length, 1);
+        assert.equal(http.calls[0].options.timeout, 30_000);
+
+        await adapter.intervals[0].callback();
+        assert.equal(http.calls.length, 1, 'the second interval does not start another query');
+
+        // the request times out, the connection is reported as lost
+        http.calls[0].timedOut = true;
+        http.calls[0].req.emit('timeout');
+        await settle(http);
+        assert.deepEqual(adapter.states['enigma2-CONNECTION'], { val: false, ack: true });
+        assert.ok(http.calls.length > 1, 'the query goes on with the next request');
+
+        // let the other requests of the query time out as well
+        while (http.calls.some(call => !call.timedOut)) {
+            for (const call of http.calls.filter(call => !call.timedOut)) {
+                call.timedOut = true;
+                call.req.emit('timeout');
+            }
+            await settle(http);
+        }
+        await running;
+    });
+
+    it('goes on when an answer breaks off', async () => {
+        const http = createHttp(
+            receiver({ '/web/getcurrent': { statusCode: 200, body: '<e2currentserviceinformation>', abort: true } }),
+        );
+        const { adapter } = await startAdapter({ http });
+        await poll(adapter, http);
+        assert.equal(adapter.val('enigma2.CHANNEL'), 'Das Erste HD');
+        assert.equal(adapter.val('enigma2.Timer_is_set'), true, 'the requests after the broken one are sent');
+
+        // the polling is not blocked
+        http.calls.length = 0;
+        await poll(adapter, http);
+        assert.ok(paths(http).includes('/web/powerstate'));
+    });
+
+    it('uses 5 s for an invalid polling interval', async () => {
+        const { adapter } = await startAdapter({ config: { PollingInterval: '' } });
+        assert.equal(adapter.intervals[0].ms, 5000);
+        sinon.assert.calledWithMatch(adapter.log.warn, /Invalid polling interval/);
+    });
+
+    it('ignores a message without text', async () => {
+        const { adapter } = await startAdapter();
+        await adapter.trigger('message', { command: 'send', message: { timeout: 10 } });
+        await adapter.trigger('message', { command: 'send', message: 'Hallo' });
+        assert.equal(adapter.states['Message.Text'], undefined);
+        assert.equal(adapter.val('Message.Timeout'), 15);
+        sinon.assert.calledTwice(adapter.log.warn);
+    });
+
+    it('keeps type and timeout when the message has none', async () => {
+        const { adapter } = await startAdapter();
+        await adapter.trigger('message', { command: 'send', message: { message: 'Hallo' } });
+        assert.deepEqual(adapter.states['Message.Timeout'], { val: 15, ack: true });
+        assert.deepEqual(adapter.states['Message.Type'], { val: 1, ack: true });
+        assert.deepEqual(adapter.states['Message.Text'], { val: 'Hallo', ack: false });
+    });
+
+    it('updates the timer list with Timer.Update', async () => {
+        const { adapter, http } = await connected({ config: { timerliste: true } });
+        await adapter.delObjectAsync('enigma2.TIMER_LIST');
+        await adapter.write('Timer.Update', true);
+        await settle(http);
+        assert.deepEqual(paths(http), ['/web/timerlist']);
+        assert.equal(JSON.parse(adapter.val('enigma2.TIMER_LIST'))[0].title, 'Tatort');
+    });
+});
