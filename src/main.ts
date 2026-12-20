@@ -4,6 +4,7 @@
 import * as http from 'node:http';
 import * as utils from '@iobroker/adapter-core';
 import { Parser } from 'xml2js';
+import { parseBouquets, parseChannels, parseMovies, parseTimers, xmlText } from './lib/lists';
 import { formatTime, parseBool, sec2HMS, serviceRefToName } from './lib/tools';
 
 const PATH = {
@@ -22,6 +23,10 @@ const PATH = {
     ISRECORD: '/web/timerlist',
     GETLOCATIONS: '/web/getlocations',
     GETALLSERVICES: '/web/getallservices',
+    GETSERVICES: '/web/getservices',
+    EPGNOW: '/web/epgnow?bRef=',
+    TIMERDELETE: '/web/timerdelete',
+    MOVIELIST: '/web/movielist',
 } as const;
 
 /** Key codes of the buttons in the channel `command` */
@@ -45,6 +50,9 @@ const COMMANDS: Record<string, number> = {
     UP: 103,
 };
 
+/** Key codes after which the receiver is asked for the volume at once */
+const VOLUME_KEYS = new Set([113, 114, 115]);
+
 /** Values of `newstate` for the buttons in the channel `main_command` */
 const MAIN_COMMANDS: Record<string, number> = {
     DEEP_STANDBY: 1,
@@ -61,6 +69,13 @@ const ENCRYPTED_PREFIX = '$/aes-192-cbc:';
 const NO_SERVICE_REFERENCE = '-1:8087252:0:77132724:2:0:C:0:0:77040804:';
 
 type Query = [command: string, path: string];
+
+/**
+ * Commands of `sendTo` that answer with a list or a result, used by the web component. Every other command shows a
+ * message on the screen (Blockly block "Send message to enigma2").
+ */
+const QUERY_COMMANDS = ['getBouquets', 'getChannels', 'getTimers', 'deleteTimer', 'getMovies'] as const;
+type QueryCommand = (typeof QUERY_COMMANDS)[number];
 
 /** Queried on every polling interval */
 const STATUS_QUERIES: Query[] = [
@@ -106,9 +121,14 @@ type Answer = any;
  * @param type type of the value
  * @param role role of the state
  * @param name name of the state
+ * @param expert whether admin shows the state in the expert mode only
  */
-function readOnly(type: ioBroker.CommonType, role: string, name: string): ioBroker.StateCommon {
-    return { type, role, name, read: true, write: false };
+function readOnly(type: ioBroker.CommonType, role: string, name: string, expert?: boolean): ioBroker.StateCommon {
+    const common: ioBroker.StateCommon = { type, role, name, read: true, write: false };
+    if (expert) {
+        common.expert = true;
+    }
+    return common;
 }
 
 /**
@@ -122,7 +142,8 @@ const STATE_OBJECTS: Record<string, ioBroker.StateCommon> = {
     'enigma2.MUTED': readOnly('boolean', 'media.mute', 'is Muted'),
     'enigma2.STANDBY': readOnly('boolean', 'state', 'Receiver in Standby'),
     'enigma2.CHANNEL': readOnly('string', 'state', 'Channel Name'),
-    'enigma2.CHANNEL_SERVICEREFERENCE': readOnly('string', 'state', 'Servicereference Code'),
+    // technical values: in the expert mode only
+    'enigma2.CHANNEL_SERVICEREFERENCE': readOnly('string', 'state', 'Servicereference Code', true),
     'enigma2.CHANNEL_SERVICEREFERENCE_NAME': readOnly('string', 'state', 'Servicereference Name'),
     'enigma2.PROGRAMM': readOnly('string', 'state', 'current Programm'),
     'enigma2.PROGRAMM_INFO': readOnly('string', 'state', 'current Programm Info'),
@@ -138,8 +159,8 @@ const STATE_OBJECTS: Record<string, ioBroker.StateCommon> = {
     'enigma2.EVENT_TIME_START': readOnly('string', 'media.broadcastDate', 'Event Start'),
     'enigma2.EVENT_TIME_END': readOnly('string', 'media.broadcastDate', 'Event End'),
     'enigma2.MODEL': readOnly('string', 'state', 'Receiver Model'),
-    'enigma2.WEB_IF_VERSION': readOnly('string', 'state', 'Receiver Webinterface Version'),
-    'enigma2.NETWORK': readOnly('string', 'state', 'Receiver used Network'),
+    'enigma2.WEB_IF_VERSION': readOnly('string', 'state', 'Receiver Webinterface Version', true),
+    'enigma2.NETWORK': readOnly('string', 'state', 'Receiver used Network', true),
     'enigma2.BOX_IP': readOnly('string', 'info.ip', 'Receiver IP-Adress'),
     'enigma2.isRecording': readOnly('boolean', 'state', 'Receiver is Recording'),
     'enigma2.Timer_is_set': readOnly('boolean', 'state', 'min 1 Timer is set'),
@@ -258,11 +279,30 @@ class Enigma2 extends utils.Adapter {
                 void this.query('DEVICEINFO_HDD', PATH.DEVICEINFO);
             }
         }, DEVICE_INFO_INTERVAL);
-        this.movieListInterval = this.setInterval(() => {
-            if (this.isConnected) {
-                void this.query('GETMOVIELIST', PATH.GETLOCATIONS);
-            }
-        }, MOVIE_LIST_INTERVAL);
+        if (this.movieListWanted()) {
+            this.movieListInterval = this.setInterval(() => {
+                if (this.isConnected) {
+                    void this.query('GETMOVIELIST', PATH.GETLOCATIONS);
+                }
+            }, MOVIE_LIST_INTERVAL);
+        }
+    }
+
+    /**
+     * Whether the movie list is read: it needs the setting and the API of OpenWebif. Otherwise the state
+     * MOVIE_LIST does not exist and must not be written (#449).
+     */
+    private movieListWanted(): boolean {
+        return isTrue(this.config.movieliste) && isTrue(this.config.Webinterface);
+    }
+
+    /**
+     * The queries without those of switched off settings
+     *
+     * @param queries the queries
+     */
+    private wanted(queries: Query[]): Query[] {
+        return this.movieListWanted() ? queries : queries.filter(([command]) => command !== 'GETMOVIELIST');
     }
 
     /**
@@ -323,6 +363,13 @@ class Enigma2 extends utils.Adapter {
     private async createStates(): Promise<void> {
         for (const [id, common] of Object.entries(STATE_OBJECTS)) {
             await this.setObjectNotExistsAsync(id, { type: 'state', common, native: {} });
+            if (common.expert) {
+                // the objects of older versions do not have the flag yet
+                const obj = await this.getObjectAsync(id);
+                if (obj && !obj.common.expert) {
+                    await this.extendObjectAsync(id, { common: { expert: true } });
+                }
+            }
         }
 
         if (isTrue(this.config.Alexa)) {
@@ -348,7 +395,7 @@ class Enigma2 extends utils.Adapter {
         );
         await this.createOrDelete(
             'enigma2.MOVIE_LIST',
-            isTrue(this.config.movieliste),
+            this.movieListWanted(),
             readOnly('string', 'info', 'Movie List'),
         );
     }
@@ -365,6 +412,13 @@ class Enigma2 extends utils.Adapter {
             await this.setObjectNotExistsAsync(id, { type: 'state', common, native: {} });
         } else {
             await this.delObjectAsync(id);
+            // up to version 2.4 the value was written after the object had been deleted (#449); without the object
+            // delObject leaves such a value in place
+            try {
+                await this.delStateAsync(id);
+            } catch {
+                // there is no value
+            }
         }
     }
 
@@ -404,12 +458,109 @@ class Enigma2 extends utils.Adapter {
     }
 
     /**
+     * Answers the queries of the web component, shows every other message on the screen of the receiver.
+     *
+     * @param obj the message
+     */
+    private async onMessage(obj: ioBroker.Message): Promise<void> {
+        if (obj && (QUERY_COMMANDS as readonly string[]).includes(obj.command)) {
+            let answer: unknown;
+            try {
+                answer = await this.answerQuery(obj.command as QueryCommand, obj.message);
+            } catch (e) {
+                answer = { error: (e as Error).message };
+            }
+            if (obj.callback) {
+                this.sendTo(obj.from, obj.command, answer as ioBroker.MessagePayload, obj.callback);
+            }
+            return;
+        }
+        await this.showMessage(obj);
+    }
+
+    /**
+     * Answers a query of the web component
+     *
+     * @param command the command
+     * @param message what the command needs
+     * @returns the answer: a list, or `{ result: true }` for deleteTimer
+     */
+    private async answerQuery(command: QueryCommand, message: unknown): Promise<unknown> {
+        const data = message && typeof message === 'object' ? (message as Record<string, unknown>) : {};
+        switch (command) {
+            case 'getBouquets':
+                return parseBouquets(await this.request(PATH.GETSERVICES));
+            case 'getChannels': {
+                let bouquet = typeof data.bouquet === 'string' ? data.bouquet : '';
+                if (!bouquet) {
+                    bouquet = parseBouquets(await this.request(PATH.GETSERVICES))[0]?.value ?? '';
+                    if (!bouquet) {
+                        return [];
+                    }
+                }
+                const services = await this.request(`${PATH.GETSERVICES}?sRef=${encodeURIComponent(bouquet)}`);
+                // without an EPG the channels are listed anyway
+                const epg = await this.getResponse('EPGNOW', `${PATH.EPGNOW}${encodeURIComponent(bouquet)}`);
+                const piconBase = isTrue(this.config.Webinterface)
+                    ? `http://${this.config.IPAddress}:${this.config.Port}/picon/`
+                    : '';
+                return parseChannels(services, epg, piconBase);
+            }
+            case 'getTimers':
+                return parseTimers(await this.request(PATH.TIMERLIST));
+            case 'deleteTimer': {
+                const { serviceRef } = data;
+                const begin = Number(data.begin);
+                const end = Number(data.end);
+                if (typeof serviceRef !== 'string' || !serviceRef || !Number.isFinite(begin) || !Number.isFinite(end)) {
+                    throw new Error('serviceRef, begin and end are required');
+                }
+                const answer = await this.request(
+                    `${PATH.TIMERDELETE}?sRef=${encodeURIComponent(serviceRef)}&begin=${begin}&end=${end}`,
+                );
+                // the states of the timers follow at once
+                const timers = await this.getResponse('TIMERLIST', PATH.TIMERLIST);
+                await this.evaluateCommandResponse('ISRECORD', timers);
+                await this.evaluateCommandResponse('TIMERLIST', timers);
+                if (xmlText(answer?.e2simplexmlresult?.e2state).toLowerCase() !== 'true') {
+                    throw new Error(
+                        xmlText(answer?.e2simplexmlresult?.e2statetext) || 'The receiver did not delete the timer',
+                    );
+                }
+                return { result: true };
+            }
+            case 'getMovies': {
+                const dirname = typeof data.dirname === 'string' && data.dirname ? data.dirname : '';
+                return parseMovies(
+                    await this.request(
+                        dirname ? `${PATH.MOVIELIST}?dirname=${encodeURIComponent(dirname)}` : PATH.MOVIELIST,
+                    ),
+                );
+            }
+        }
+    }
+
+    /**
+     * Sends a request to the receiver for a query of the web component
+     *
+     * @param path path with query
+     * @returns the parsed answer; throws when the receiver does not answer
+     */
+    private async request(path: string): Promise<Answer> {
+        const answer = await this.getResponse('QUERY', path);
+        if (!answer) {
+            throw new Error('The receiver does not answer');
+        }
+        return answer;
+    }
+
+    /**
      * Shows a message of the Blockly block "Send message to enigma2"
      * (`sendTo('enigma2.0', 'send', { message, timeout, msgType })`) on the screen of the receiver.
      *
      * @param obj the message
      */
-    private async onMessage(obj: ioBroker.Message): Promise<void> {
+    private async showMessage(obj: ioBroker.Message): Promise<void> {
         if (!obj?.message || typeof obj.message !== 'object') {
             this.log.warn(`Ignoring message without text: ${JSON.stringify(obj?.message)}`);
             return;
@@ -459,6 +610,9 @@ class Enigma2 extends utils.Adapter {
                 await this.getResponse('NONE', `${PATH.REMOTE_CONTROL}${COMMANDS[name]}&rcu=advanced`);
             }
             await this.setStateAsync(localId, { val: state.val, ack: true });
+            if (pressed && VOLUME_KEYS.has(COMMANDS[name])) {
+                await this.query('GETVOLUME', PATH.VOLUME);
+            }
         } else if (channel === 'main_command' && Object.hasOwn(MAIN_COMMANDS, name)) {
             if (pressed) {
                 await this.getResponse('NONE', `${PATH.MAIN_COMMAND}${MAIN_COMMANDS[name]}`);
@@ -495,7 +649,7 @@ class Enigma2 extends utils.Adapter {
             await this.query('GETVOLUME', PATH.VOLUME);
         } else if (localId === 'enigma2.Update') {
             if (pressed) {
-                await this.queryAll(UPDATE_QUERIES);
+                await this.queryAll(this.wanted(UPDATE_QUERIES));
                 this.log.debug('E2 States manuell aktualisiert');
             }
             await this.setStateAsync('enigma2.Update', { val: state.val, ack: true });
@@ -519,6 +673,9 @@ class Enigma2 extends utils.Adapter {
                 `${PATH.REMOTE_CONTROL}${encodeURIComponent(String(state.val))}&rcu=advanced`,
             );
             await this.setStateAsync('command.REMOTE-CONTROL', { val: state.val, ack: true });
+            if (VOLUME_KEYS.has(Number(state.val))) {
+                await this.query('GETVOLUME', PATH.VOLUME);
+            }
         } else if (localId === 'Message.Text') {
             this.log.debug(`Info message: ${state.val}`);
             const text = String(state.val ?? '');
@@ -541,6 +698,13 @@ class Enigma2 extends utils.Adapter {
                 this.log.debug('Empty service reference, nothing to zap to');
             }
             await this.setStateAsync('command.ZAP', { val: state.val, ack: true });
+            if (serviceReference) {
+                // show the new channel at once, not only after the next polling interval
+                await this.queryAll([
+                    ['GETINFO', PATH.ABOUT],
+                    ['GETCURRENT', PATH.GET_CURRENT],
+                ]);
+            }
         }
     }
 
@@ -997,7 +1161,7 @@ class Enigma2 extends utils.Adapter {
      */
     private async evaluateMovieList(xml: Answer): Promise<void> {
         try {
-            if (!xml?.e2locations?.e2location) {
+            if (!this.movieListWanted() || !xml?.e2locations?.e2location) {
                 return;
             }
             this.log.debug('updating movie list');
@@ -1092,13 +1256,16 @@ class Enigma2 extends utils.Adapter {
         if (status) {
             this.log.info('enigma2 Verbunden!');
             await this.setStateAsync('enigma2-CONNECTION', true, true);
-            await this.queryAll(CONNECT_QUERIES);
+            await this.queryAll(this.wanted(CONNECT_QUERIES));
         } else {
             this.log.info(`enigma2: ${this.config.IPAddress}:${this.config.Port} ist nicht erreichbar!`);
             await this.setStateAsync('enigma2-CONNECTION', false, true);
             await this.setStateAsync('enigma2.isRecording', false, true);
             for (const [id, val] of Object.entries(DISCONNECTED_VALUES)) {
-                await this.setStateAsync(id, val, true);
+                // the picon exists with OpenWebif only (#449)
+                if (id !== 'enigma2.CHANNEL_PICON' || isTrue(this.config.Webinterface)) {
+                    await this.setStateAsync(id, val, true);
+                }
             }
         }
     }
