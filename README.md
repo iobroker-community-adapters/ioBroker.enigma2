@@ -162,7 +162,7 @@ These states are shown in the object browser only in the expert mode, because th
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.5.0 (2026-12-20)
 - (GermanBluefox) Added: web component `iob-enigma2-remote`, a remote control with channel, programme, power menu, volume, all keys, messages and the lists of channels, timers and recordings; also shown as a tab of the instance in admin
 - (GermanBluefox) Added: `sendTo` commands `getBouquets`, `getChannels`, `getTimers`, `getMovies` and `deleteTimer`
 - (GermanBluefox) Fixed: no more warnings "has no existing object" for `enigma2.MOVIE_LIST` while the movie list is switched off, and for `enigma2.CHANNEL_PICON` with the Dream web interface; values left without object are deleted at the start (#449)
@@ -196,13 +196,6 @@ These states are shown in the object browser only in the expert mode, because th
 
 ### 2.2.2 (2024-12-22)
 * (mcm1957) States 'message.*' are writeable again now. [#273]
-* (mcm1957) Dependencies have been updated.
-
-### 2.2.1 (2024-11-13)
-* (mcm1957) Adapter requires js-controller 5.0.19 and admin 6.17.14 now.
-* (mcm1957) Message states have been added. [#229]
-* (simatec) Adapter changed to meet Responsive Design rules.
-* (mcm1957) Several issues reported by adapter checker have been fixed.
 * (mcm1957) Dependencies have been updated.
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)

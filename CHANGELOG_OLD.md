@@ -1,4 +1,11 @@
 # Older changes
+## 2.2.1 (2024-11-13)
+* (mcm1957) Adapter requires js-controller 5.0.19 and admin 6.17.14 now.
+* (mcm1957) Message states have been added. [#229]
+* (simatec) Adapter changed to meet Responsive Design rules.
+* (mcm1957) Several issues reported by adapter checker have been fixed.
+* (mcm1957) Dependencies have been updated.
+
 ## 2.1.1 (2024-06-09)
 * (klein0r) Updated Blockly definitions
 
