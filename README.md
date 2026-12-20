@@ -123,7 +123,7 @@ sendTo('enigma2.0', 'send', {
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.4.0 (2026-12-20)
 - (GermanBluefox) Fixed: `command.ZAP` with the path of a recording no longer crashes the adapter; an empty value is ignored (#447)
 - (GermanBluefox) Fixed: buttons send their key only when set to `true`, so a client that resets them to `false` no longer presses them twice (#447)
 - (GermanBluefox) Fixed: `Alexa_Command.Mute` only toggles mute when the sound has to change (#447)
@@ -156,9 +156,6 @@ sendTo('enigma2.0', 'send', {
 * (simatec) Adapter changed to meet Responsive Design rules.
 * (mcm1957) Several issues reported by adapter checker have been fixed.
 * (mcm1957) Dependencies have been updated.
-
-### 2.1.1 (2024-06-09)
-* (klein0r) Updated Blockly definitions
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)
 

@@ -1,4 +1,8 @@
 # Older changes
+## 2.1.1 (2024-06-09)
+* (klein0r) Updated Blockly definitions
+
+
 ## 2.1.0 (2024-04-11)
 * (mcm1957) Adapter requires node.js >=18 and js-controller >= 5 now
 * (mcm1957) Dependencies have been updated
