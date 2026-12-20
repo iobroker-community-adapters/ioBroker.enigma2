@@ -146,6 +146,7 @@
     "connectionType": "local",
     "dataSource": "poll",
     "compact": true,
+    "nogit": true,
     "adminUI": {
       "config": "json"
     },
