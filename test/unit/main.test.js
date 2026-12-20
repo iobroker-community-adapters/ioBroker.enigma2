@@ -54,7 +54,8 @@ describe('start', () => {
 
         assert.deepEqual(
             adapter.intervals.map(interval => interval.ms),
-            [5000, 30_000, 30 * 60_000],
+            [5000, 30_000],
+            'the movie list is not read while it is switched off (#449)',
         );
         assert.equal(http.calls.length, 0, 'the first request is sent by the polling interval');
     });
@@ -66,7 +67,7 @@ describe('start', () => {
         assert.ok(adapter.objects['Alexa_Command.Standby']);
         assert.ok(adapter.objects['Alexa_Command.Mute']);
         assert.ok(adapter.objects['enigma2.TIMER_LIST']);
-        assert.ok(adapter.objects['enigma2.MOVIE_LIST']);
+        assert.equal(adapter.objects['enigma2.MOVIE_LIST'], undefined, 'the movie list needs OpenWebif');
         assert.equal(adapter.objects['enigma2.CHANNEL_PICON'], undefined);
     });
 
@@ -102,15 +103,12 @@ describe('polling', () => {
             '/web/vol',
             '/web/getcurrent',
             '/web/timerlist',
-            '/web/getlocations',
             '/web/deviceinfo',
         ]) {
             assert.ok(paths(http).includes(expected), `${expected} was not requested`);
         }
-        assert.equal(
-            http.calls[0].headers.Authorization,
-            `Basic ${Buffer.from('root:dreambox').toString('base64')}`,
-        );
+        assert.ok(!paths(http).includes('/web/getlocations'), 'the movie list is switched off (#449)');
+        assert.equal(http.calls[0].headers.Authorization, `Basic ${Buffer.from('root:dreambox').toString('base64')}`);
 
         assert.deepEqual(adapter.states['enigma2-CONNECTION'], { val: true, ack: true });
         assert.equal(adapter.val('enigma2.STANDBY'), false);
@@ -287,7 +285,12 @@ describe('fixes', () => {
         const recording = '1:0:0:0:0:0:0:0:0:0:/media/hdd/movie/My Show/Season 01/2026 - Title.ts';
         await adapter.write('command.ZAP', recording);
         await settle(http);
-        assert.deepEqual(paths(http), [`/web/zap?sRef=${encodeURIComponent(recording)}`]);
+        // the new channel is read at once
+        assert.deepEqual(paths(http), [
+            `/web/zap?sRef=${encodeURIComponent(recording)}`,
+            '/web/about',
+            '/web/getcurrent',
+        ]);
         assert.deepEqual(adapter.states['command.ZAP'], { val: recording, ack: true });
     });
 
@@ -360,6 +363,10 @@ describe('fixes', () => {
 
     it('fills the movie list with the API of OpenWebif', async () => {
         const { adapter, http } = await startAdapter({ config: { movieliste: true } });
+        assert.deepEqual(
+            adapter.intervals.map(interval => interval.ms),
+            [5000, 30_000, 30 * 60_000],
+        );
         await poll(adapter, http);
         assert.ok(paths(http).includes('/api/movielist?dirname=/media/hdd/movie/'));
         const list = JSON.parse(adapter.val('enigma2.MOVIE_LIST'));
@@ -455,6 +462,207 @@ describe('fixes', () => {
     });
 });
 
+describe('states without object (#449)', () => {
+    it('neither reads nor writes the movie list while it is switched off', async () => {
+        const { adapter, http } = await startAdapter();
+        await poll(adapter, http);
+        await adapter.write('enigma2.Update', true);
+        await settle(http);
+        assert.ok(!paths(http).includes('/web/getlocations'));
+        assert.equal(adapter.states['enigma2.MOVIE_LIST'], undefined);
+        assert.equal(adapter.objects['enigma2.MOVIE_LIST'], undefined);
+    });
+
+    it('needs OpenWebif for the movie list', async () => {
+        const { adapter, http } = await startAdapter({ config: { movieliste: true, Webinterface: 'false' } });
+        await poll(adapter, http);
+        assert.equal(adapter.objects['enigma2.MOVIE_LIST'], undefined);
+        assert.ok(!paths(http).includes('/web/getlocations'));
+        assert.equal(adapter.states['enigma2.MOVIE_LIST'], undefined);
+    });
+
+    it('deletes a value that version 2.4 left without object', async () => {
+        const { createAdapter } = loadAdapter();
+        const adapter = createAdapter();
+        adapter.states['enigma2.MOVIE_LIST'] = { val: '[]', ack: true };
+        await adapter.trigger('ready');
+        assert.equal(adapter.states['enigma2.MOVIE_LIST'], undefined);
+        sinon.assert.calledWith(adapter.delStateAsync, 'enigma2.MOVIE_LIST');
+    });
+
+    it('does not write the picon of the Dream web interface when the receiver goes offline', async () => {
+        let online = true;
+        const answer = receiver();
+        const http = createHttp(call => (online ? answer(call) : new Error('connect EHOSTUNREACH')));
+        const { adapter } = await startAdapter({ http, config: { Webinterface: 'false' } });
+        await poll(adapter, http);
+        online = false;
+        await poll(adapter, http);
+        assert.equal(adapter.val('enigma2.CHANNEL'), '');
+        assert.equal(adapter.states['enigma2.CHANNEL_PICON'], undefined);
+    });
+});
+
+describe('expert states', () => {
+    it('creates the technical states for the expert mode only', async () => {
+        const { adapter } = await startAdapter();
+        assert.equal(adapter.objects['enigma2.CHANNEL_SERVICEREFERENCE'].common.expert, true);
+        assert.equal(adapter.objects['enigma2.WEB_IF_VERSION'].common.expert, true);
+        assert.equal(adapter.objects['enigma2.NETWORK'].common.expert, true);
+        assert.equal(adapter.objects['enigma2.CHANNEL'].common.expert, undefined);
+    });
+
+    it('marks the states of older versions', async () => {
+        const { createAdapter } = loadAdapter();
+        const adapter = createAdapter();
+        adapter.objects['enigma2.NETWORK'] = {
+            type: 'state',
+            common: { type: 'string', role: 'state', name: 'Receiver used Network', read: true, write: false },
+            native: {},
+        };
+        await adapter.trigger('ready');
+        assert.equal(adapter.objects['enigma2.NETWORK'].common.expert, true);
+        assert.equal(adapter.objects['enigma2.NETWORK'].common.name, 'Receiver used Network');
+        sinon.assert.calledOnce(adapter.extendObjectAsync);
+    });
+});
+
+describe('queries of the web component', () => {
+    /** Starts an adapter, sends a message and returns the answer */
+    async function ask(command, message, options = {}) {
+        const started = await startAdapter(options);
+        // connected: the requests after the first answer are done
+        await poll(started.adapter, started.http);
+        started.http.calls.length = 0;
+        const callback = sinon.stub();
+        await started.adapter.trigger('message', { command, message, from: 'system.adapter.admin.0', callback });
+        return { ...started, callback, answer: callback.firstCall?.args[0] };
+    }
+
+    it('lists the bouquets', async () => {
+        const { answer, adapter } = await ask('getBouquets', null);
+        assert.deepEqual(answer, [
+            {
+                value: '1:7:1:0:0:0:0:0:0:0:FROM BOUQUET "userbouquet.favourites.tv" ORDER BY bouquet',
+                label: 'Favourites (TV)',
+            },
+            { value: '1:7:1:0:0:0:0:0:0:0:FROM BOUQUET "userbouquet.sport.tv" ORDER BY bouquet', label: 'Sport' },
+        ]);
+        sinon.assert.calledWith(adapter.sendTo, 'system.adapter.admin.0', 'getBouquets');
+    });
+
+    it('lists the channels of the first bouquet with their current event, without markers', async () => {
+        const { answer, http } = await ask('getChannels', {});
+        assert.deepEqual(answer, [
+            {
+                value: '1:0:19:283D:3FB:1:C00000:0:0:0:',
+                label: 'Das Erste HD',
+                event: 'Tatort',
+                start: 1766250000,
+                duration: 5400,
+                picon: 'http://192.168.0.1:80/picon/1_0_19_283D_3FB_1_C00000_0_0_0.png',
+            },
+            {
+                value: '1:0:19:2B66:3F3:1:C00000:0:0:0:',
+                label: 'ZDF HD',
+                picon: 'http://192.168.0.1:80/picon/1_0_19_2B66_3F3_1_C00000_0_0_0.png',
+            },
+        ]);
+        const bouquet = encodeURIComponent(
+            '1:7:1:0:0:0:0:0:0:0:FROM BOUQUET "userbouquet.favourites.tv" ORDER BY bouquet',
+        );
+        assert.deepEqual(paths(http), [
+            '/web/getservices',
+            `/web/getservices?sRef=${bouquet}`,
+            `/web/epgnow?bRef=${bouquet}`,
+        ]);
+    });
+
+    it('lists the channels of a bouquet without picons for the Dream web interface', async () => {
+        const bouquet = '1:7:1:0:0:0:0:0:0:0:FROM BOUQUET "userbouquet.sport.tv" ORDER BY bouquet';
+        const { answer, http } = await ask('getChannels', { bouquet }, { config: { Webinterface: 'false' } });
+        assert.equal(answer.length, 2);
+        assert.equal(answer[0].picon, undefined);
+        assert.equal(paths(http)[0], `/web/getservices?sRef=${encodeURIComponent(bouquet)}`);
+    });
+
+    it('lists the timers', async () => {
+        const { answer } = await ask('getTimers');
+        assert.deepEqual(answer, [
+            {
+                serviceRef: '1:0:19:283D:3FB:1:C00000:0:0:0:',
+                channel: 'Das Erste HD',
+                name: 'Tatort',
+                description: 'Krimi',
+                begin: 1766250000,
+                end: 1766255400,
+                state: 0,
+                disabled: false,
+            },
+        ]);
+    });
+
+    it('lists the recordings, newest first', async () => {
+        const { answer } = await ask('getMovies');
+        assert.deepEqual(
+            answer.map(movie => [movie.title, movie.channel, movie.length]),
+            [
+                ['Tatort', 'Das Erste HD', '90:12'],
+                ['Krimi', 'ZDF HD', '89:58'],
+            ],
+        );
+        assert.match(answer[0].serviceRef, /^1:0:0:0:0:0:0:0:0:0:\/media\/hdd\/movie\//);
+    });
+
+    it('deletes a timer and reads the timers again', async () => {
+        const serviceRef = '1:0:19:283D:3FB:1:C00000:0:0:0:';
+        const { answer, http } = await ask('deleteTimer', { serviceRef, begin: 1766250000, end: 1766255400 });
+        assert.deepEqual(answer, { result: true });
+        assert.deepEqual(paths(http), [
+            `/web/timerdelete?sRef=${encodeURIComponent(serviceRef)}&begin=1766250000&end=1766255400`,
+            '/web/timerlist',
+        ]);
+    });
+
+    it('answers with an error', async () => {
+        const { answer } = await ask('deleteTimer', { serviceRef: '' });
+        assert.deepEqual(answer, { error: 'serviceRef, begin and end are required' });
+
+        const offline = createHttp(() => new Error('connect EHOSTUNREACH'));
+        const { answer: noAnswer } = await ask('getTimers', null, { http: offline });
+        assert.deepEqual(noAnswer, { error: 'The receiver does not answer' });
+    });
+
+    it('still shows other messages on the screen', async () => {
+        const { adapter, callback } = await ask('send', { message: 'Hallo' });
+        assert.deepEqual(adapter.states['Message.Text'], { val: 'Hallo', ack: false });
+        sinon.assert.notCalled(callback);
+    });
+});
+
+describe('volume', () => {
+    async function connected() {
+        const started = await startAdapter();
+        await poll(started.adapter, started.http);
+        started.http.calls.length = 0;
+        return started;
+    }
+
+    it('reads the volume at once after mute', async () => {
+        const { adapter, http } = await connected();
+        await adapter.write('command.MUTE_TOGGLE', true);
+        await settle(http);
+        assert.deepEqual(paths(http), ['/web/remotecontrol?command=113&rcu=advanced', '/web/vol']);
+    });
+
+    it('reads the volume at once after a volume key code', async () => {
+        const { adapter, http } = await connected();
+        await adapter.write('command.REMOTE-CONTROL', 115);
+        await settle(http);
+        assert.deepEqual(paths(http), ['/web/remotecontrol?command=115&rcu=advanced', '/web/vol']);
+    });
+});
+
 describe('password', () => {
     const SECRET = 'a'.repeat(48);
 
@@ -477,10 +685,7 @@ describe('password', () => {
         await adapter.trigger('ready');
         sinon.assert.calledOnceWithExactly(adapter.updateConfig, { Password: 'dreambox' });
         assert.equal(adapter.config.Password, 'dreambox');
-        assert.equal(
-            adapter.foreignObjects['system.adapter.enigma2.0'].native.Password,
-            '$/aes-192-cbc:dreambox',
-        );
+        assert.equal(adapter.foreignObjects['system.adapter.enigma2.0'].native.Password, '$/aes-192-cbc:dreambox');
         assert.equal(adapter.intervals.length, 0);
         assert.equal(http.calls.length, 0);
     });
@@ -489,14 +694,16 @@ describe('password', () => {
         const { adapter } = withStoredPassword('$/aes-192-cbc:0123456789abcdef');
         await adapter.trigger('ready');
         sinon.assert.notCalled(adapter.updateConfig);
-        assert.equal(adapter.intervals.length, 3);
+        // the movie list is switched off
+        assert.equal(adapter.intervals.length, 2);
     });
 
     it('leaves the password alone when the system secret has the old format', async () => {
         const { adapter } = withStoredPassword('dreambox', 'short');
         await adapter.trigger('ready');
         sinon.assert.notCalled(adapter.updateConfig);
-        assert.equal(adapter.intervals.length, 3);
+        // the movie list is switched off
+        assert.equal(adapter.intervals.length, 2);
     });
 
     it('leaves an empty password alone', async () => {
@@ -514,6 +721,32 @@ describe('io-package.json', () => {
         assert.deepEqual(ioPackage.protectedNative, ['Password']);
         // a new instance takes the default unencrypted
         assert.equal(ioPackage.native.Password, '');
+    });
+
+    it('shows the dangerous and the raw commands in the expert mode only', () => {
+        const common = id => ioPackage.instanceObjects.find(obj => obj._id === id).common;
+        for (const id of [
+            'main_command.DEEP_STANDBY',
+            'main_command.REBOOT',
+            'main_command.RESTART_GUI',
+            'command.REMOTE-CONTROL',
+            'Message.Type',
+            'Message.Timeout',
+        ]) {
+            assert.equal(common(id).expert, true, id);
+        }
+        assert.equal(common('main_command.STANDBY').expert, undefined);
+        assert.equal(common('command.ZAP').expert, undefined);
+        assert.equal(common('Message.Text').expert, undefined);
+    });
+
+    it('brings the web component and the admin tab', () => {
+        assert.equal(ioPackage.common.webComponents[0].manifest, 'webcomponents/enigma2-remote.json');
+        assert.equal(ioPackage.common.webComponents[0].tag, 'iob-enigma2-remote');
+        assert.equal(ioPackage.common.adminTab.link, 'jsonTab.json');
+        assert.equal(ioPackage.common.adminUI.tab, 'json');
+        const tab = require('../../admin/jsonTab.json');
+        assert.equal(tab.items._remote.webComponent, ioPackage.common.webComponents[0].manifest);
     });
 
     it('defines the message states with writable roles', () => {

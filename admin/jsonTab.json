@@ -1,0 +1,19 @@
+{
+  "i18n": true,
+  "type": "panel",
+  "items": {
+    "_remote": {
+      "type": "custom",
+      "webComponent": "webcomponents/enigma2-remote.json",
+      "settings": {
+        "instance": "enigma2.${_instance}"
+      },
+      "height": "calc(100vh - 120px)",
+      "xs": 12,
+      "sm": 12,
+      "md": 12,
+      "lg": 12,
+      "xl": 12
+    }
+  }
+}

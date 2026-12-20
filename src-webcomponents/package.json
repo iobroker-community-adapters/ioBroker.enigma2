@@ -1,0 +1,6 @@
+{
+  "name": "iobroker-enigma2-web-components",
+  "private": true,
+  "description": "The web component <iob-enigma2-remote> of ioBroker.enigma2. Built by `npm run build:wc` of the adapter into ../admin/webcomponents; its tools are dev dependencies of the adapter.",
+  "type": "module"
+}

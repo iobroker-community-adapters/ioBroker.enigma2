@@ -148,7 +148,25 @@
     "compact": true,
     "nogit": true,
     "adminUI": {
-      "config": "json"
+      "config": "json",
+      "tab": "json"
+    },
+    "adminTab": {
+      "link": "jsonTab.json",
+      "singleton": false,
+      "name": {
+        "en": "enigma2",
+        "de": "enigma2",
+        "ru": "enigma2",
+        "pt": "enigma2",
+        "nl": "enigma2",
+        "fr": "enigma2",
+        "it": "enigma2",
+        "es": "enigma2",
+        "pl": "enigma2",
+        "uk": "enigma2",
+        "zh-cn": "enigma2"
+      }
     },
     "dependencies": [
       {
@@ -157,12 +175,36 @@
     ],
     "globalDependencies": [
       {
-        "admin": ">=7.7.22"
+        "admin": ">=8.3.10"
       }
     ],
     "stopBeforeUpdate": true,
     "nondeletable": false,
-    "blockly": true
+    "blockly": true,
+    "webComponents": [
+      {
+        "manifest": "webcomponents/enigma2-remote.json",
+        "tag": "iob-enigma2-remote",
+        "name": {
+          "en": "enigma2 remote control",
+          "de": "enigma2-Fernbedienung",
+          "ru": "Пульт enigma2",
+          "pt": "Comando enigma2",
+          "nl": "enigma2-afstandsbediening",
+          "fr": "Télécommande enigma2",
+          "it": "Telecomando enigma2",
+          "es": "Mando a distancia enigma2",
+          "pl": "Pilot enigma2",
+          "uk": "Пульт enigma2",
+          "zh-cn": "enigma2 遥控器"
+        },
+        "icon": "../enigma2.png",
+        "size": {
+          "width": 360,
+          "height": 760
+        }
+      }
+    ]
   },
   "protectedNative": [
     "Password"
@@ -236,7 +278,8 @@
         "unit": "s",
         "min": 0,
         "read": true,
-        "write": true
+        "write": true,
+        "expert": true
       },
       "native": {}
     },
@@ -257,7 +300,8 @@
           "3": "Attention"
         },
         "read": true,
-        "write": true
+        "write": true,
+        "expert": true
       },
       "native": {}
     },
@@ -294,7 +338,8 @@
         "name": "Deepstandby",
         "type": "boolean",
         "read": false,
-        "write": true
+        "write": true,
+        "expert": true
       },
       "native": {}
     },
@@ -306,7 +351,8 @@
         "name": "Reboot",
         "type": "boolean",
         "read": false,
-        "write": true
+        "write": true,
+        "expert": true
       },
       "native": {}
     },
@@ -318,7 +364,8 @@
         "name": "Restart Enigma2 GUI",
         "type": "boolean",
         "read": false,
-        "write": true
+        "write": true,
+        "expert": true
       },
       "native": {}
     },
@@ -366,7 +413,8 @@
         "name": "enigma2 send remote control command as number",
         "type": "number",
         "read": true,
-        "write": true
+        "write": true,
+        "expert": true
       },
       "native": {}
     },

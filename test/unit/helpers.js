@@ -66,8 +66,27 @@ function createAdapterClass(config) {
                 }
             });
             this.delObjectAsync = sinon.spy(async id => {
-                delete this.objects[id];
+                // like js-controller: the value goes only with its object
+                if (this.objects[id]) {
+                    delete this.objects[id];
+                    delete this.states[id];
+                }
+            });
+            this.delStateAsync = sinon.spy(async id => {
                 delete this.states[id];
+            });
+            this.getObjectAsync = sinon.spy(async id => this.objects[id] ?? null);
+            this.extendObjectAsync = sinon.spy(async (id, obj) => {
+                const old = this.objects[id] ?? {};
+                this.objects[id] = { ...old, ...obj, common: { ...old.common, ...obj.common } };
+            });
+            /** Answers of sendTo by command */
+            this.answers = [];
+            this.sendTo = sinon.spy((to, command, message, callback) => {
+                this.answers.push({ to, command, message });
+                if (typeof callback === 'function') {
+                    callback(message);
+                }
             });
             this.getForeignObjectAsync = sinon.spy(async id => this.foreignObjects[id] ?? null);
             this.setForeignObjectAsync = sinon.spy(async (id, obj) => {
@@ -205,20 +224,89 @@ const RECEIVER = {
         <e2hdds><e2hdd><e2capacity>931.513 GB</e2capacity><e2free>500.0 GB</e2free></e2hdd></e2hdds>
     </e2deviceinfo>`,
     '/web/remotecontrol': '<e2remotecontrol><e2result>True</e2result></e2remotecontrol>',
-    '/web/message': '<e2simplexmlresult><e2state>True</e2state><e2statetext>Message sent</e2statetext></e2simplexmlresult>',
-    '/web/zap': '<e2simplexmlresult><e2state>True</e2state><e2statetext>Active service is now</e2statetext></e2simplexmlresult>',
+    '/web/message':
+        '<e2simplexmlresult><e2state>True</e2state><e2statetext>Message sent</e2statetext></e2simplexmlresult>',
+    '/web/zap':
+        '<e2simplexmlresult><e2state>True</e2state><e2statetext>Active service is now</e2statetext></e2simplexmlresult>',
+    '/web/getservices': call =>
+        call.path.includes('sRef=')
+            ? `<e2servicelist>
+        <e2service>
+            <e2servicereference>1:64:1:0:0:0:0:0:0:0::Öffentlich-Rechtliche</e2servicereference>
+            <e2servicename>Öffentlich-Rechtliche</e2servicename>
+        </e2service>
+        <e2service>
+            <e2servicereference>1:0:19:283D:3FB:1:C00000:0:0:0:</e2servicereference>
+            <e2servicename>Das Erste HD</e2servicename>
+        </e2service>
+        <e2service>
+            <e2servicereference>1:0:19:2B66:3F3:1:C00000:0:0:0:</e2servicereference>
+            <e2servicename>ZDF HD</e2servicename>
+        </e2service>
+    </e2servicelist>`
+            : `<e2servicelist>
+        <e2service>
+            <e2servicereference>1:7:1:0:0:0:0:0:0:0:FROM BOUQUET "userbouquet.favourites.tv" ORDER BY bouquet</e2servicereference>
+            <e2servicename>Favourites (TV)</e2servicename>
+        </e2service>
+        <e2service>
+            <e2servicereference>1:7:1:0:0:0:0:0:0:0:FROM BOUQUET "userbouquet.sport.tv" ORDER BY bouquet</e2servicereference>
+            <e2servicename>Sport</e2servicename>
+        </e2service>
+    </e2servicelist>`,
+    '/web/epgnow': `<e2eventlist>
+        <e2event>
+            <e2eventid>4711</e2eventid>
+            <e2eventstart>1766250000</e2eventstart>
+            <e2eventduration>5400</e2eventduration>
+            <e2eventtitle>Tatort</e2eventtitle>
+            <e2eventservicereference>1:0:19:283D:3FB:1:C00000:0:0:0:</e2eventservicereference>
+            <e2eventservicename>Das Erste HD</e2eventservicename>
+        </e2event>
+        <e2event>
+            <e2eventid>None</e2eventid>
+            <e2eventstart>None</e2eventstart>
+            <e2eventduration>None</e2eventduration>
+            <e2eventtitle>None</e2eventtitle>
+            <e2eventservicereference>1:0:19:2B66:3F3:1:C00000:0:0:0:</e2eventservicereference>
+            <e2eventservicename>ZDF HD</e2eventservicename>
+        </e2event>
+    </e2eventlist>`,
+    '/web/movielist': `<e2movielist>
+        <e2movie>
+            <e2servicereference>1:0:0:0:0:0:0:0:0:0:/media/hdd/movie/20261218 2015 - ZDF HD - Krimi.ts</e2servicereference>
+            <e2title>Krimi</e2title>
+            <e2description>Folge 1</e2description>
+            <e2servicename>ZDF HD</e2servicename>
+            <e2time>1766085300</e2time>
+            <e2length>89:58</e2length>
+        </e2movie>
+        <e2movie>
+            <e2servicereference>1:0:0:0:0:0:0:0:0:0:/media/hdd/movie/20261219 2015 - Das Erste HD - Tatort.ts</e2servicereference>
+            <e2title>Tatort</e2title>
+            <e2description>Ein Fall in Münster</e2description>
+            <e2servicename>Das Erste HD</e2servicename>
+            <e2time>1766171700</e2time>
+            <e2length>90:12</e2length>
+        </e2movie>
+    </e2movielist>`,
+    '/web/timerdelete':
+        '<e2simplexmlresult><e2state>True</e2state><e2statetext>Timer deleted</e2statetext></e2simplexmlresult>',
 };
 
 /**
  * Answers a request like a receiver with OpenWebif. Override single paths with `answers`.
  *
  * @param {Record<string, any>} [answers] answers by path without query: a body, an object with statusCode and body,
- *  or an Error for a failed connection
+ *  an Error for a failed connection, or a function of the call that returns one of them
  */
 function receiver(answers = {}) {
     const all = { ...RECEIVER, ...answers };
     return call => {
-        const answer = all[call.path.split('?')[0]];
+        let answer = all[call.path.split('?')[0]];
+        if (typeof answer === 'function') {
+            answer = answer(call);
+        }
         if (answer === undefined) {
             return { statusCode: 404, body: '' };
         }

@@ -17,3 +17,6 @@ admin/i18n/*/flat.txt
 # Build output, created by "npm run build"
 build/
 *.tsbuildinfo
+
+# The web component, built by "npm run build" (build:wc) from src-webcomponents
+admin/webcomponents/
