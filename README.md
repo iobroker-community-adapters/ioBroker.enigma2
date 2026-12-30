@@ -158,6 +158,9 @@ These states are shown in the object browser only in the expert mode, because th
 `enigma2.NETWORK`. They work as before.
 
 ## Changelog
+
+### **WORK IN PROGRESS**
+- (copilot) Adapter requires node.js >= 22.22.2 now
 <!--
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
